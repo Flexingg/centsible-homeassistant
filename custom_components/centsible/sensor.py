@@ -1,4 +1,4 @@
-"""Sensors: account balances, this month's budget, envelopes, and the review inbox."""
+"""Sensors: account balances, this month's budget, envelopes, the review inbox, and chart data."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from . import charts
 from .const import CONF_BUDGET_NAME, CONF_CURRENCY, DOMAIN
 from .coordinator import CentsibleConfigEntry, CentsibleCoordinator, CentsibleData
 
@@ -136,6 +137,7 @@ async def async_setup_entry(
     """Add sensors, and more whenever an account or category appears."""
     coordinator = entry.runtime_data
     async_add_entities(CentsibleBudgetSensor(coordinator, d) for d in BUDGET_SENSORS)
+    async_add_entities(CentsibleChartSensor(coordinator, d) for d in CHART_SENSORS)
 
     known_accounts: set[str] = set()
     known_categories: set[str] = set()
@@ -303,3 +305,167 @@ class CentsibleCategorySensor(CentsibleMoneySensor):
             "overspent": (cat.get("balance") or 0) < 0,
             "rollover_overspending": cat.get("carryover"),
         }
+
+
+# -- chart sensors -------------------------------------------------------------------
+
+
+def _flows_ready(data: CentsibleData) -> bool:
+    return data.reports is not None and data.reports.flows is not None
+
+
+def _groups(data: CentsibleData) -> list[dict[str, Any]]:
+    assert data.reports is not None and data.reports.flows is not None
+    return charts.spending_by_group(data.reports.flows, data.reports.category_groups)
+
+
+def _money_flow_attrs(data: CentsibleData) -> dict[str, Any]:
+    assert data.reports is not None and data.reports.flows is not None
+    flows = data.reports.flows
+    return {
+        "month": data.reports.month,
+        "income": charts.money(int(flows.get("totalIncome") or 0)),
+        "spending": charts.money(-int(flows.get("totalSpending") or 0)),
+        **charts.sankey(flows, data.reports.category_groups),
+    }
+
+
+def _breakdown_attrs(data: CentsibleData) -> dict[str, Any]:
+    groups = _groups(data)
+    return {
+        "month": data.reports.month if data.reports else None,
+        "groups": [
+            {
+                "name": g["name"],
+                "amount": charts.money(g["amount"]),
+                "categories": [{"name": c["name"], "amount": charts.money(c["amount"])} for c in g["categories"]],
+            }
+            for g in groups
+        ],
+        **charts.breakdown(groups),
+    }
+
+
+def _net_worth_points(data: CentsibleData) -> list[dict[str, Any]]:
+    if data.reports is None or not data.reports.net_worth:
+        return []
+    return data.reports.net_worth.get("points") or []
+
+
+def _net_worth_attrs(data: CentsibleData) -> dict[str, Any]:
+    points = _net_worth_points(data)
+    return {
+        "months": [p["month"] for p in points],
+        "net_worth": [charts.money(p["netWorth"]) for p in points],
+        "assets": [charts.money(p["assets"]) for p in points],
+        "liabilities": [charts.money(-p["liabilities"]) for p in points],
+    }
+
+
+def _cash_flow_months(data: CentsibleData) -> list[dict[str, Any]]:
+    if data.reports is None or not data.reports.cash_flow:
+        return []
+    return data.reports.cash_flow.get("months") or []
+
+
+def _cash_flow_attrs(data: CentsibleData) -> dict[str, Any]:
+    months = _cash_flow_months(data)
+    return {
+        "months": [m["month"] for m in months],
+        "income": [charts.money(m["income"]) for m in months],
+        "expenses": [charts.money(-m["expenses"]) for m in months],
+        "net": [charts.money(m["net"]) for m in months],
+    }
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChartSensorDescription(SensorEntityDescription):
+    """A sensor whose attributes carry a chart's data."""
+
+    value_fn: Callable[[CentsibleData], Any]
+    attrs_fn: Callable[[CentsibleData], dict[str, Any]]
+    ready_fn: Callable[[CentsibleData], bool]
+
+
+CHART_SENSORS: tuple[ChartSensorDescription, ...] = (
+    ChartSensorDescription(
+        key="money_flow",
+        translation_key="money_flow",
+        state_class=SensorStateClass.TOTAL,
+        ready_fn=_flows_ready,
+        value_fn=lambda d: charts.money(sum(g["amount"] for g in _groups(d))),
+        attrs_fn=_money_flow_attrs,
+    ),
+    ChartSensorDescription(
+        key="spending_breakdown",
+        translation_key="spending_breakdown",
+        state_class=SensorStateClass.TOTAL,
+        ready_fn=_flows_ready,
+        value_fn=lambda d: charts.money(sum(g["amount"] for g in _groups(d))),
+        attrs_fn=_breakdown_attrs,
+    ),
+    ChartSensorDescription(
+        key="net_worth_history",
+        translation_key="net_worth_history",
+        state_class=SensorStateClass.TOTAL,
+        ready_fn=lambda d: bool(_net_worth_points(d)),
+        value_fn=lambda d: charts.money(_net_worth_points(d)[-1]["netWorth"]),
+        attrs_fn=_net_worth_attrs,
+    ),
+    ChartSensorDescription(
+        key="cash_flow",
+        translation_key="cash_flow",
+        state_class=SensorStateClass.TOTAL,
+        ready_fn=lambda d: bool(_cash_flow_months(d)),
+        value_fn=lambda d: charts.money(_cash_flow_months(d)[-1]["net"]),
+        attrs_fn=_cash_flow_attrs,
+    ),
+)
+
+
+class CentsibleChartSensor(CentsibleMoneySensor):
+    """A headline figure, with the chart's data in its attributes."""
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    # The chart arrays change every poll and are large: keep them out of the recorder.
+    _unrecorded_attributes = frozenset(
+        {
+            "labels",
+            "colors",
+            "kinds",
+            "source",
+            "target",
+            "value",
+            "link_colors",
+            "groups",
+            "ids",
+            "parents",
+            "values",
+            "months",
+            "net_worth",
+            "assets",
+            "liabilities",
+            "income",
+            "expenses",
+            "net",
+            "spending",
+        }
+    )
+
+    entity_description: ChartSensorDescription
+
+    def __init__(self, coordinator: CentsibleCoordinator, description: ChartSensorDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.entity_description.ready_fn(self.coordinator.data)
+
+    @property
+    def native_value(self) -> Any:
+        return self.entity_description.value_fn(self.coordinator.data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self.entity_description.attrs_fn(self.coordinator.data)

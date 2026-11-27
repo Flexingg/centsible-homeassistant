@@ -16,6 +16,12 @@ One device per budget, with these sensors:
 | **Available in envelopes** | Sum of every envelope's balance | `month` |
 | **Overspent categories** | How many envelopes are below zero | `categories`: name, group, and how far over |
 | **Transactions to review** | Your review inbox in the app | `more_than_500` |
+| **Money flow** | This month's spending | The app's money-flow Sankey: `labels`, `colors`, `source`, `target`, `value`, `link_colors`, plus `income`, `spending`, `month` |
+| **Spending breakdown** | This month's spending | `groups` (each with its top-level `categories`), and the same as sunburst arrays: `ids`, `labels`, `parents`, `values`, `colors` |
+| **Net worth history** | Net worth at the end of this month | `months`, `net_worth`, `assets`, `liabilities` (last 12 months) |
+| **Cash flow** | This month's income minus spending | `months`, `income`, `expenses`, `net` (last 12 months) |
+
+The four chart sensors come from the bridge's reports, refreshed every 5 minutes. Their chart attributes aren't written to the recorder. The money flow follows the app: income flows into the month's money (plus **From savings** when you spent more than came in), then into each category group (and **Saved** when you didn't spend it all), then into each group's top-level categories, with sub-categories rolled up and small flows folded into **Other**.
 
 Accounts and categories you add later show up on their own. Money sensors are `monetary` with a `total` state class, so they work in statistics, history graphs and energy-style dashboards.
 
@@ -61,6 +67,30 @@ actions:
         {{ state_attr('sensor.household_overspent_categories', 'categories')
            | map(attribute='name') | join(', ') }}
 ```
+
+Draw the money flow with [Plotly Graph Card](https://github.com/dbuezas/lovelace-plotly-graph-card):
+
+```yaml
+type: custom:plotly-graph
+entities:
+  - entity: sensor.household_money_flow
+    type: sankey
+    orientation: h
+    arrangement: snap
+    node:
+      label: $ex hass.states['sensor.household_money_flow'].attributes.labels
+      color: $ex hass.states['sensor.household_money_flow'].attributes.colors
+      pad: 14
+      thickness: 14
+      line: { width: 0 }
+    link:
+      source: $ex hass.states['sensor.household_money_flow'].attributes.source
+      target: $ex hass.states['sensor.household_money_flow'].attributes.target
+      value: $ex hass.states['sensor.household_money_flow'].attributes.value
+      color: $ex hass.states['sensor.household_money_flow'].attributes.link_colors
+```
+
+Swap in `type: sunburst` with `ids`, `labels`, `parents` and `values` from **Spending breakdown** for the Needs/Wants ring.
 
 Nudge someone when the review inbox piles up: trigger on `sensor.household_transactions_to_review` above 20.
 

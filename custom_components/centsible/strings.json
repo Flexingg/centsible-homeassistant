@@ -114,6 +114,18 @@
       },
       "category": {
         "name": "{name} available"
+      },
+      "money_flow": {
+        "name": "Money flow"
+      },
+      "spending_breakdown": {
+        "name": "Spending breakdown"
+      },
+      "net_worth_history": {
+        "name": "Net worth history"
+      },
+      "cash_flow": {
+        "name": "Cash flow"
       }
     }
   }

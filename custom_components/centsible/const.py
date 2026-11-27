@@ -31,5 +31,8 @@ DEVICE_NAME: Final = "Home Assistant"
 PAIRING_SCHEME: Final = "actualbridge"
 
 REQUEST_TIMEOUT: Final = 30
+# Reports (money flow, net worth history, cash flow) are heavier; fetch them less often.
+REPORT_INTERVAL: Final = timedelta(minutes=5)
+REPORT_MONTHS: Final = 12
 # Refresh the access token this long before the bridge says it expires.
 TOKEN_SKEW: Final = timedelta(minutes=2)

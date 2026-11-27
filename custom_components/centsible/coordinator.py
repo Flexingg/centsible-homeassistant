@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -20,7 +20,14 @@ from .api import (
     CentsibleClient,
     CentsibleConnectionError,
 )
-from .const import CONF_BUDGET_ID, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import (
+    CONF_BUDGET_ID,
+    CONF_SCAN_INTERVAL,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    REPORT_INTERVAL,
+    REPORT_MONTHS,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,6 +44,19 @@ class CentsibleData:
     categories: dict[str, dict[str, Any]] = field(default_factory=dict)
     review_total: int | None = None
     review_more: bool = False
+    reports: Reports | None = None
+
+
+@dataclass(slots=True)
+class Reports:
+    """Chart data, fetched every few minutes rather than on every poll."""
+
+    month: str
+    fetched_at: datetime
+    flows: dict[str, Any] | None = None
+    cash_flow: dict[str, Any] | None = None
+    net_worth: dict[str, Any] | None = None
+    category_groups: list[dict[str, Any]] | None = None
 
 
 class CentsibleCoordinator(DataUpdateCoordinator[CentsibleData]):
@@ -55,6 +75,7 @@ class CentsibleCoordinator(DataUpdateCoordinator[CentsibleData]):
         )
         self.client = client
         self.budget_id: str = entry.data[CONF_BUDGET_ID]
+        self._reports: Reports | None = None
 
     async def _async_update_data(self) -> CentsibleData:
         month = dt_util.now().strftime("%Y-%m")
@@ -90,6 +111,7 @@ class CentsibleCoordinator(DataUpdateCoordinator[CentsibleData]):
                     }
 
         return CentsibleData(
+            reports=await self._async_reports(month),
             month=month,
             accounts={a["id"]: a for a in accounts},
             budget=budget,
@@ -97,6 +119,49 @@ class CentsibleCoordinator(DataUpdateCoordinator[CentsibleData]):
             review_total=review.get("total") if review else None,
             review_more=bool(review.get("more")) if review else False,
         )
+
+    async def _async_reports(self, month: str) -> Reports | None:
+        """Refresh the reports when they're old or the month turned; keep the last good ones."""
+        now = dt_util.utcnow()
+        old = self._reports
+        if old and old.month == month and now - old.fetched_at < REPORT_INTERVAL:
+            return old
+        first = _months_back(month, REPORT_MONTHS - 1)
+        results = await asyncio.gather(
+            self.client.flows_report(self.budget_id, month, month),
+            self.client.cash_flow_report(self.budget_id, first, month),
+            self.client.net_worth_report(self.budget_id, REPORT_MONTHS),
+            self.client.category_groups(self.budget_id),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, CentsibleAuthError):
+                raise ConfigEntryAuthFailed(str(result)) from result
+        keep = old if old and old.month == month else None
+
+        def pick(i: int, attr: str) -> Any:
+            r = results[i]
+            if isinstance(r, BaseException):
+                _LOGGER.debug("Report %s unavailable: %s", attr, r)
+                return getattr(keep, attr) if keep else None
+            return r
+
+        self._reports = Reports(
+            month=month,
+            fetched_at=now,
+            flows=pick(0, "flows"),
+            cash_flow=pick(1, "cash_flow"),
+            net_worth=pick(2, "net_worth"),
+            category_groups=pick(3, "category_groups"),
+        )
+        return self._reports
+
+
+def _months_back(month: str, n: int) -> str:
+    """'2026-11' minus n months."""
+    year, mon = (int(x) for x in month.split("-"))
+    total = year * 12 + (mon - 1) - n
+    return f"{total // 12:04d}-{total % 12 + 1:02d}"
 
 
 def _update_failed(err: BaseException) -> UpdateFailed:

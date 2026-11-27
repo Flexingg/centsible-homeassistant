@@ -160,7 +160,102 @@ def month(m: str) -> dict[str, Any]:
     }
 
 
-def mock_bridge(aioclient_mock: AiohttpClientMocker, month_str: str, *, review_total: int = 3) -> None:
+CATEGORY_GROUPS = {
+    "items": [
+        {
+            "id": "g1",
+            "name": "Needs",
+            "isIncome": False,
+            "hidden": False,
+            "categories": [
+                {"id": "c1", "name": "Groceries", "groupId": "g1", "parentId": None},
+                {"id": "c1a", "name": "Costco", "groupId": "g1", "parentId": "c1"},
+                {"id": "c4", "name": "Mortgage", "groupId": "g1", "parentId": None},
+                {"id": "c5", "name": "Gas", "groupId": "g1", "parentId": None},
+                {"id": "c6", "name": "Water", "groupId": "g1", "parentId": None},
+            ],
+        },
+        {
+            "id": "g3",
+            "name": "Wants",
+            "isIncome": False,
+            "hidden": False,
+            "categories": [{"id": "c2", "name": "Dining", "groupId": "g3", "parentId": None}],
+        },
+    ]
+}
+
+
+def flows(month_str: str) -> dict[str, Any]:
+    def spend(cat: str, name: str, group: str, group_name: str, amount: int, parent: str | None = None) -> dict:
+        return {
+            "categoryId": cat,
+            "name": name,
+            "groupId": group,
+            "groupName": group_name,
+            "parentId": parent,
+            "amount": -amount,
+        }
+
+    return {
+        "start": month_str,
+        "end": month_str,
+        "totalIncome": 300000,
+        "totalSpending": -411000,
+        "income": [
+            {
+                "categoryId": "i1",
+                "name": "Salary",
+                "groupId": "g2",
+                "groupName": "Income",
+                "parentId": None,
+                "amount": 300000,
+            }
+        ],
+        "spending": [
+            spend("c4", "Mortgage", "g1", "Needs", 200000),
+            spend("c1", "Groceries", "g1", "Needs", 60000),
+            spend("c1a", "Costco", "g1", "Needs", 40000, parent="c1"),
+            spend("c5", "Gas", "g1", "Needs", 3000),
+            spend("c6", "Water", "g1", "Needs", 2000),
+            spend("c2", "Dining", "g3", "Wants", 100000),
+            {
+                "categoryId": None,
+                "name": "Uncategorized",
+                "groupId": None,
+                "groupName": None,
+                "parentId": None,
+                "amount": -6000,
+            },
+        ],
+    }
+
+
+def mock_bridge(
+    aioclient_mock: AiohttpClientMocker, month_str: str, *, review_total: int = 3, reports: bool = False
+) -> None:
+    if reports:
+        aioclient_mock.get(f"{URL}/v1/budgets/{BUDGET}/reports/flows", json=flows(month_str))
+        aioclient_mock.get(f"{URL}/v1/budgets/{BUDGET}/category-groups", json=CATEGORY_GROUPS)
+        aioclient_mock.get(
+            f"{URL}/v1/budgets/{BUDGET}/reports/cash-flow",
+            json={
+                "months": [
+                    {"month": "2026-10", "income": 300000, "expenses": -250000, "net": 50000},
+                    {"month": month_str, "income": 300000, "expenses": -411000, "net": -111000},
+                ]
+            },
+        )
+        aioclient_mock.get(
+            f"{URL}/v1/budgets/{BUDGET}/reports/net-worth",
+            json={
+                "points": [
+                    {"month": "2026-10", "assets": 500000, "liabilities": -100000, "netWorth": 400000},
+                    {"month": month_str, "assets": 520000, "liabilities": -90000, "netWorth": 430000},
+                ],
+                "accounts": [],
+            },
+        )
     aioclient_mock.get(f"{URL}/v1/budgets/{BUDGET}/accounts", json=ACCOUNTS)
     aioclient_mock.get(f"{URL}/v1/budgets/{BUDGET}/months/{month_str}", json=month(month_str))
     aioclient_mock.get(

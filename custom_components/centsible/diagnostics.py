@@ -32,6 +32,15 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Centsib
             "categories": len(data.categories),
             "has_budget_month": data.budget is not None,
             "review_total": data.review_total,
+            "reports": {
+                "month": data.reports.month,
+                "flows": data.reports.flows is not None,
+                "cash_flow": data.reports.cash_flow is not None,
+                "net_worth": data.reports.net_worth is not None,
+                "category_groups": data.reports.category_groups is not None,
+            }
+            if data.reports
+            else None,
         }
         if data
         else None,

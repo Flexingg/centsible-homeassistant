@@ -301,3 +301,17 @@ class CentsibleClient:
 
     async def review_inbox(self, budget_id: str) -> dict[str, Any]:
         return await self.request("GET", f"/v1/budgets/{budget_id}/review", params={"limit": 1})
+
+    async def category_groups(self, budget_id: str) -> list[dict[str, Any]]:
+        return (await self.request("GET", f"/v1/budgets/{budget_id}/category-groups"))["items"]
+
+    async def flows_report(self, budget_id: str, start: str, end: str) -> dict[str, Any]:
+        return await self.request("GET", f"/v1/budgets/{budget_id}/reports/flows", params={"start": start, "end": end})
+
+    async def cash_flow_report(self, budget_id: str, start: str, end: str) -> dict[str, Any]:
+        return await self.request(
+            "GET", f"/v1/budgets/{budget_id}/reports/cash-flow", params={"start": start, "end": end}
+        )
+
+    async def net_worth_report(self, budget_id: str, months: int = 12) -> dict[str, Any]:
+        return await self.request("GET", f"/v1/budgets/{budget_id}/reports/net-worth", params={"months": months})
